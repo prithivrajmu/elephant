@@ -38,9 +38,6 @@ func (s Store) transact(fn func([]Memory, map[string]bool) (*Event, error)) erro
 func (s Store) transactState(fn func([]Memory, map[string]bool) (*Event, error)) error {
 	return s.transactSQL(false, nil, func(_ *sql.Tx, all []Memory, seen map[string]bool) (*Event, error) { return fn(all, seen) })
 }
-func (s Store) transactKeys(keys []string, fn func([]Memory, map[string]bool) (*Event, error)) error {
-	return s.transactSQL(true, keys, func(_ *sql.Tx, all []Memory, seen map[string]bool) (*Event, error) { return fn(all, seen) })
-}
 func (s Store) transactSQL(memories bool, keys []string, fn func(*sql.Tx, []Memory, map[string]bool) (*Event, error)) error {
 	db, err := s.database(true)
 	if err != nil {
@@ -236,23 +233,32 @@ func (s Store) Record(m Memory, task ...*TaskCapture) (Memory, error) {
 
 func owned(m Memory, id Identity) bool { return m.Tenant == id.Tenant && m.Owner == id.User }
 func (s Store) Feedback(id Identity, project, memoryID, eventID string, helpful bool, conversation ...string) error {
+	return s.transactSQL(true, nil, func(tx *sql.Tx, all []Memory, _ map[string]bool) (*Event, error) {
+		return nil, applyFeedback(tx, all, id, project, memoryID, eventID, helpful, conversation...)
+	})
+}
+
+// Manual reports and hook reviews share one idempotency key per user, lesson and run.
+func applyFeedback(tx *sql.Tx, all []Memory, id Identity, project, memoryID, eventID string, helpful bool, conversation ...string) error {
 	if strings.TrimSpace(eventID) == "" || len(eventID) > 256 {
 		return fmt.Errorf("feedback_id required, max 256 bytes; use a unique observed task/run ID")
 	}
-	parts, _ := json.Marshal([]string{id.User, eventID})
-	feedbackKey := string(parts)
-	return s.transactKeys([]string{memoryID + ":" + feedbackKey, memoryID + ":" + id.User + ":" + eventID}, func(all []Memory, seen map[string]bool) (*Event, error) {
-		for _, m := range all {
-			if m.ID == memoryID && visible(m, id, project, conversation...) {
-				key := memoryID + ":" + feedbackKey
-				if seen[key] || seen[memoryID+":"+id.User+":"+eventID] {
-					return nil, nil
-				}
-				return &Event{Kind: "feedback", ID: memoryID, FeedbackID: feedbackKey, Helpful: helpful}, nil
-			}
+	for _, m := range all {
+		if m.ID != memoryID || !visible(m, id, project, conversation...) {
+			continue
 		}
-		return nil, fmt.Errorf("memory not found or not accessible")
-	})
+		parts, _ := json.Marshal([]string{id.User, eventID})
+		key := string(parts)
+		var exists bool
+		if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM seen WHERE key IN (?,?))", memoryID+":"+key, memoryID+":"+id.User+":"+eventID).Scan(&exists); err != nil {
+			return err
+		}
+		if exists {
+			return nil
+		}
+		return applyEvent(tx, Event{At: time.Now().UTC(), Kind: "feedback", ID: memoryID, FeedbackID: key, Helpful: helpful})
+	}
+	return fmt.Errorf("memory not found or not accessible")
 }
 func (s Store) Retire(id Identity, memoryID string) error {
 	return s.transact(func(all []Memory, _ map[string]bool) (*Event, error) {

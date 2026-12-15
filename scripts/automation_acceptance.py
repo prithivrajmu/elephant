@@ -34,6 +34,11 @@ with tempfile.TemporaryDirectory(prefix="elephant auto '") as tmp:
                  "--user", "tester", "--store", str(store))
     assert result["configured"] and len(result["agents"]) == 2
     assert cli("init")["changed_files"] == []
+    cli("init", "--limit", "10", "--budget", "8000")
+    assert cli("init")["changed_files"] == []
+    assert cli("automation")["config"]["limit"] == 10
+    assert cli("automation")["config"]["byte_budget"] == 8000
+    cli("init", "--limit", "6", "--budget", "4000")
     hooks = {
         "codex": json.loads((project / ".codex/hooks.json").read_text())["hooks"],
         "claude": json.loads((project / ".claude/settings.local.json").read_text())["hooks"],
@@ -82,6 +87,10 @@ with tempfile.TemporaryDirectory(prefix="elephant auto '") as tmp:
         next_review = hook(agent, "Stop")
         assert next_review["decision"] == "block"
         status_args = shlex.split(next_review["reason"].split("final response:\n", 1)[1].strip())
+        assert memory["id"] in next_review["reason"] and "--did-not-help" in next_review["reason"]
+        rating = "--helped" if agent == "codex" else "--did-not-help"
+        status_args.extend([rating, memory["id"]])
+        subprocess.run(status_args, capture_output=True, text=True, check=True)
         summary = subprocess.run(status_args + ["--json"], capture_output=True, text=True, check=True)
         summary = json.loads(summary.stdout)
         assert summary["recalled"] == 1 and summary["saved"] == 0 and summary["state"] == "no_lesson"
@@ -97,7 +106,12 @@ with tempfile.TemporaryDirectory(prefix="elephant auto '") as tmp:
         assert failed_status["state"] == "rejected" and failed_status["rejected"] == 1  # A refused lesson is not a failed capture.
     status = cli("automation")
     assert status["experiences"] > 0
-    assert len(cli("status")["memories"]) == 1  # Independent identical saves deduplicate.
+    data = cli("status")
+    assert data["helpful"] == 1 and data["unhelpful"] == 1
+    counts = data["recall_counts"]
+    assert counts["by_origin"] == {"SessionStart": 2, "UserPromptSubmit": 6}
+    assert counts["with_hits"] + counts["empty"] == counts["attempts"] == 8
+    assert len(data["memories"]) == 1  # Independent identical saves deduplicate.
     subdir = project / "nested"
     subdir.mkdir()
     assert cli("automation", cwd=subdir)["config"]["project"] == "pool-app"

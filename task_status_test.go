@@ -240,3 +240,47 @@ func TestCaptureRejectionIsNotFailure(t *testing.T) {
 		t.Fatal(d, e)
 	}
 }
+
+func TestReviewFeedbackIsBoundToRecalledTask(t *testing.T) {
+	svc, config, session := taskFixture(t)
+	v, err := svc.Call("record_memory", json.RawMessage(`{"scope":"project","class":"warning","incident":"Pool test failed.","lesson":"Limit query concurrency to the pool size.","source":"Synthetic task feedback test"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mid := v.(Memory).ID
+	hookCall(t, config, "codex", "UserPromptSubmit", map[string]any{"prompt": "Fix query pool concurrency"})
+	editCall(t, config, "codex")
+	review := hookCall(t, config, "codex", "Stop", nil)
+	if !strings.Contains(review["reason"].(string), mid) {
+		t.Fatal(review)
+	}
+	_, capture, err := CaptureForTask(config, session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	complete := func(ratings map[string]bool) error {
+		_, e := TaskSummaryWithOutcomes(config, session, true, ratings, capture.Task)
+		return e
+	}
+	if complete(map[string]bool{mid: true, "not-recalled": false}) == nil {
+		t.Fatal("accepted unrelated feedback")
+	}
+	d, err := svc.Store.Dashboard(svc.Identity, Profile{Project: svc.Project})
+	if err != nil || d.Helpful+d.Unhelpful != 0 {
+		t.Fatal("partial feedback", err, d.Helpful, d.Unhelpful)
+	}
+	hookCall(t, config, "codex", "UserPromptSubmit", map[string]any{"prompt": "Unrelated"})
+	if err = complete(map[string]bool{mid: false}); err != nil {
+		t.Fatal(err)
+	}
+	if err = complete(map[string]bool{mid: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err = svc.Store.Feedback(svc.Identity, svc.Project, mid, capture.Task, true); err != nil {
+		t.Fatal(err)
+	}
+	d, err = svc.Store.Dashboard(svc.Identity, Profile{Project: svc.Project})
+	if err != nil || d.Helpful != 0 || d.Unhelpful != 1 {
+		t.Fatal(err, d.Helpful, d.Unhelpful)
+	}
+}

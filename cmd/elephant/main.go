@@ -50,6 +50,21 @@ func run() error {
 	enabled := f.Bool("enabled", true, "pause or resume installed automatic memory")
 	taskSession := f.String("task-session", "", "hashed task session supplied by a hook")
 	taskID := f.String("task-id", "", "task receipt ID supplied by a hook")
+	outcomes := map[string]bool{}
+	outcomeFlag := func(helped bool) func(string) error {
+		return func(id string) error {
+			if id == "" {
+				return fmt.Errorf("memory ID required")
+			}
+			if prev, ok := outcomes[id]; ok && prev != helped {
+				return fmt.Errorf("conflicting outcomes for one memory")
+			}
+			outcomes[id] = helped
+			return nil
+		}
+	}
+	f.Func("helped", "task-status: recalled memory ID applied with observed benefit (repeatable)", outcomeFlag(true))
+	f.Func("did-not-help", "task-status: recalled memory ID applied without benefit (repeatable)", outcomeFlag(false))
 	reviewComplete := f.Bool("review-complete", false, "acknowledge that the requested lesson review completed")
 	jsonOutput := f.Bool("json", false, "structured task/update status instead of one line")
 	traceRecall := f.Bool("trace", false, "include local recall phase timings for diagnostics")
@@ -108,6 +123,9 @@ func run() error {
 	if f.NArg() != 0 {
 		return fmt.Errorf("unexpected positional argument %q; boolean flags use --helpful=false", f.Arg(0))
 	}
+	if len(outcomes) > 0 && (command != "task-status" || !*reviewComplete || *taskID == "") {
+		return fmt.Errorf("observed outcomes require task-status --review-complete and --task-id")
+	}
 	if *autoSetup {
 		if command != "setup" || *wizard || *output != "" {
 			return fmt.Errorf("--auto is for setup and cannot be combined with --wizard or --output")
@@ -143,7 +161,7 @@ func run() error {
 		return json.NewEncoder(os.Stdout).Encode(out)
 	}
 	if command == "task-status" {
-		r, e := memory.TaskSummary(*configPath, *taskSession, *reviewComplete, *taskID)
+		r, e := memory.TaskSummaryWithOutcomes(*configPath, *taskSession, *reviewComplete, outcomes, *taskID)
 		if e != nil {
 			return e
 		}
@@ -417,7 +435,14 @@ func run() error {
 		if e != nil {
 			return e
 		}
-		r, e := memory.InitAutomation(svc, binary, *agent, *budget)
+		hookLimit := 0
+		if seenFlags["limit"] {
+			if *limit < 1 || *limit > 20 {
+				return fmt.Errorf("automatic recall limit must be 1..20")
+			}
+			hookLimit = *limit
+		}
+		r, e := memory.InitAutomationWithLimit(svc, binary, *agent, *budget, hookLimit)
 		if e != nil {
 			return e
 		}
@@ -476,7 +501,7 @@ func run() error {
 		case "map":
 			return printJSON(memory.BuildMemoryMap(d.Memories))
 		case "stats":
-			return printJSON(map[string]any{"memories": activeMemories(d.Memories), "recalls": len(d.Usage), "helpful": d.Helpful, "unhelpful": d.Unhelpful, "estimated_tokens_avoided": d.EstimatedTokensAvoided, "recall_tokens_injected_estimate": d.InjectedTokens, "baseline": "all eligible memory summaries; not historical conversations. estimated_tokens_avoided compares recall against loading all of them. It is not a saving against using no memory."})
+			return printJSON(map[string]any{"memories": activeMemories(d.Memories), "recalls": len(d.Usage), "recall_counts": d.Recalls, "helpful": d.Helpful, "unhelpful": d.Unhelpful, "estimated_tokens_avoided": d.EstimatedTokensAvoided, "recall_tokens_injected_estimate": d.InjectedTokens, "baseline": "all eligible memory summaries; not historical conversations. estimated_tokens_avoided compares recall against loading all of them. It is not a saving against using no memory."})
 		case "scars":
 			scars := []memory.Memory{}
 			for _, m := range d.Memories {

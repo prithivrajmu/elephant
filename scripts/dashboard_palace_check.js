@@ -70,3 +70,15 @@ run('setMapZoom(-10)');assert.equal(node('memory-map').style.width,'100%');
 context.state.memories=[];run('renderMap()');
 assert.match(node('memory-map').innerHTML,/Your memory palace starts here/);
 console.log('Memory Palace: verified relationship evidence, deterministic layout, filtering, escaping, full text, selection persistence, empty states, graph limits and zoom bounds.');
+
+// Empty attempts and unrated lessons must never become negative observations.
+vm.runInContext(script.slice(script.indexOf('function recallOrigin'),script.indexOf("$('show-library').onclick")),context);
+context.data={helpful:0,unhelpful:0,recall_counts:{attempts:8,with_hits:3,empty:5,returned:11,by_origin:{SessionStart:2,UserPromptSubmit:6}}};
+run('renderRecallCounts(data)');
+assert.equal(node('helpful').textContent,'—');
+assert.equal(node('retrievals').textContent,'3 of 8');
+assert.match(node('attempts').textContent,/5 empty/);
+assert.match(node('recall-origins').textContent,/Session start 2 · Prompt 6/);
+run('renderRecallCounts({...data,helpful:2,unhelpful:1})');
+assert.equal(node('helpful').textContent,'2 of 3');
+assert.match(run('omissions({omitted_by_limit:3,omitted_by_budget:2})'),/2 omitted by byte budget · 3 omitted by limit/);

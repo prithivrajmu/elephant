@@ -33,6 +33,7 @@ type AutomationConfig struct {
 	Identity     Identity         `json:"identity"`
 	Binary       string           `json:"binary"`
 	Budget       int              `json:"byte_budget"`
+	Limit        int              `json:"limit,omitempty"`
 	Agents       []string         `json:"agents"`
 	IdleDream    *IdleDreamConfig `json:"idle_dream,omitempty"`
 }
@@ -53,7 +54,7 @@ func ReadAutomation(path string) (AutomationConfig, error) {
 	if err = json.Unmarshal(b, &c); err != nil {
 		return c, err
 	}
-	if c.Version != 1 || !filepath.IsAbs(c.Root) || !filepath.IsAbs(c.Store) || !filepath.IsAbs(c.Binary) || c.Identity.Tenant == "" || c.Identity.User == "" || c.Budget < 512 || c.Budget > 64000 {
+	if c.Version != 1 || !filepath.IsAbs(c.Root) || !filepath.IsAbs(c.Store) || !filepath.IsAbs(c.Binary) || c.Identity.Tenant == "" || c.Identity.User == "" || c.Budget < 512 || c.Budget > 64000 || c.Limit < 0 || c.Limit > 20 {
 		return c, fmt.Errorf("invalid Elephant automation config")
 	}
 	if c.IdleDream != nil {
@@ -92,6 +93,11 @@ func automationAdapter(agent string) (config, instructions string, events []stri
 // approval policies. Preflight all files before writing, preserve unrelated JSON,
 // and keep a content-addressed backup of each modified existing file.
 func InitAutomation(s Service, binary, agent string, budget int) (InitResult, error) {
+	return InitAutomationWithLimit(s, binary, agent, budget, 0)
+}
+
+// InitAutomationWithLimit preserves the installed limit when limit is zero.
+func InitAutomationWithLimit(s Service, binary, agent string, budget, limit int) (InitResult, error) {
 	r := InitResult{Changed: []string{}, Backups: []string{}, Next: []string{}}
 	if runtime.GOOS == "windows" {
 		return r, fmt.Errorf("automatic hook installation currently supports macOS and Linux; use setup for Windows")
@@ -101,6 +107,9 @@ func InitAutomation(s Service, binary, agent string, budget int) (InitResult, er
 	}
 	if s.Unattached && s.Project != "" {
 		return r, fmt.Errorf("unattached config must not have a project")
+	}
+	if limit < 0 || limit > 20 {
+		return r, fmt.Errorf("automatic recall limit must be 1..20")
 	}
 	if budget < 512 || budget > 64000 {
 		return r, fmt.Errorf("automatic recall budget must be 512..64000 bytes")
@@ -137,7 +146,7 @@ func InitAutomation(s Service, binary, agent string, budget int) (InitResult, er
 	default:
 		return r, fmt.Errorf("--agent must be codex, claude or both")
 	}
-	c := AutomationConfig{Version: 1, Enabled: true, Root: root, Project: s.Project, Conversation: s.Conversation, Unattached: s.Unattached, Store: s.Store.Path, Identity: s.Identity, Binary: binary, Budget: budget, Agents: agents}
+	c := AutomationConfig{Version: 1, Enabled: true, Root: root, Project: s.Project, Conversation: s.Conversation, Unattached: s.Unattached, Store: s.Store.Path, Identity: s.Identity, Binary: binary, Budget: budget, Limit: limit, Agents: agents}
 	r.Config, r.Agents = automationPath(root), agents
 	if err = safeParents(root, r.Config); err != nil {
 		return r, err
@@ -158,6 +167,9 @@ func InitAutomation(s Service, binary, agent string, budget int) (InitResult, er
 		}
 		// Keep already installed adapters when enabling another one.
 		c.IdleDream = previous.IdleDream
+		if c.Limit == 0 {
+			c.Limit = previous.Limit
+		}
 		for _, a := range previous.Agents {
 			if !containsString(c.Agents, a) {
 				c.Agents = append(c.Agents, a)
