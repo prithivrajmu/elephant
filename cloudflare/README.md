@@ -6,7 +6,7 @@ This package implements private personal, project and conversation memories. It 
 
 ## Local development
 
-Requires Node.js 22 or later.
+Requires Node.js 22 or later. CI uses npm 11.21.3 for the lockfile. With npm 10, use `npx --yes npm@11.21.3 ci` for the install step.
 
 ```sh
 cd cloudflare
