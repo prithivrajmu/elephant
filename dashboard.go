@@ -116,7 +116,7 @@ func DashboardHandler(s Service, host, token string) http.Handler {
 				return
 			}
 			if err == nil {
-				v, err = s.Call(name, args)
+				v, err = s.call(name, args, "dashboard")
 			}
 		} else {
 			http.NotFound(w, r)

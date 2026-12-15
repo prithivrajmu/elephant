@@ -16,7 +16,8 @@ import (
 // score cutoff did not separate them (irrelevant hits scored 0.6-0.86 of the best hit).
 // TF-IDF cosine with an absolute threshold: 4 irrelevant, 0 missing. The needed lessons that share the
 // fewest words with their task (generated-model, tz-tests) sit just above the threshold.
-const irrelevantCeiling = 4
+// Suppressing weak, routine-only overlaps removes two more irrelevant hits.
+const irrelevantCeiling = 2
 
 type relevanceCase struct {
 	name, task string

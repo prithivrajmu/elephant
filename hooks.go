@@ -205,6 +205,7 @@ func RunHook(configPath, agent string, input io.Reader) (out map[string]any, err
 			return out, nil
 		}
 		review := false
+		var recalled []string
 		err = svc.Store.transactState(func(_ []Memory, _ map[string]bool) (*Event, error) {
 			var state hookState
 			b, e := readConfigFile(statePath)
@@ -226,6 +227,7 @@ func RunHook(configPath, agent string, input io.Reader) (out map[string]any, err
 				state.Agent = agent
 			}
 			x.Task = state.Task
+			recalled = state.Recalled
 			if e = safeParents(filepath.Dir(c.Store), statePath); e != nil {
 				return nil, e
 			}
@@ -247,7 +249,12 @@ func RunHook(configPath, agent string, input io.Reader) (out map[string]any, err
 		record := shellQuote(c.Binary) + " remember --config " + shellQuote(configPath) + " --task-session " + shellQuote(sessionKey) + " --task-id " + shellQuote(x.Task)
 		out["decision"] = "block"
 		out["systemMessage"] = "Elephant: reviewing this task for lessons to save"
-		reason := reviewPrefix + " Save 0-3 lessons from this task: a tested approach, a verified fix, or a confirmed convention. Use only observed evidence; no secrets, no transcripts. A tool exit code alone is not a lesson. For each lesson, pipe JSON on stdin to:\n" + record +
+		feedback := ""
+		if len(recalled) > 0 {
+			ids, _ := json.Marshal(recalled)
+			feedback = " For recalled IDs " + string(ids) + ", append --helped ID or --did-not-help ID to task-status only for each lesson actually applied with an observed effect. Skip unused or uncertain lessons. Retrieval or a passing test alone proves no benefit."
+		}
+		reason := reviewPrefix + feedback + " Save only distinct reusable lessons from this task, if any: a tested approach, a verified fix, or a confirmed convention. Use only observed evidence; no secrets, no transcripts. A tool exit code alone is not a lesson. For each lesson, pipe JSON on stdin to:\n" + record +
 			"\nFields: incident, lesson, source (real test, review or tool evidence), class (win, lesson, warning or scar), scope (" + scope + " by default; personal only if transferable, never team), features (signal name to string array), optional requires/excludes. Then run this and put its one-line output once in your final response:\n" + c.taskStatusCommand(sessionKey, x.Task)
 		out["reason"] = reason
 		return out, nil
@@ -283,7 +290,7 @@ func RunHook(configPath, agent string, input io.Reader) (out map[string]any, err
 	if err != nil {
 		return out, err
 	}
-	result, err := svc.Store.Recall(c.Identity, Request{Profile: p, Task: h.Prompt, Initialize: h.Event == "SessionStart", ByteBudget: c.Budget, Limit: 6, profileMS: elapsedMS(profileStart), manifestFiles: profileManifestCount(p)})
+	result, err := svc.Store.Recall(c.Identity, Request{Profile: p, Task: h.Prompt, Initialize: h.Event == "SessionStart", ByteBudget: c.Budget, Limit: c.Limit, origin: h.Event, profileMS: elapsedMS(profileStart), manifestFiles: profileManifestCount(p)})
 	if err != nil {
 		return out, err
 	}
@@ -292,7 +299,14 @@ func RunHook(configPath, agent string, input io.Reader) (out map[string]any, err
 	}
 	if h.Event == "UserPromptSubmit" {
 		// Visible to the user, not the model: hook context is otherwise silent.
-		out["systemMessage"] = recallStatus(len(result.Hits))
+		message := recallStatus(len(result.Hits))
+		if result.OmittedByBudget > 0 {
+			message += fmt.Sprintf(" · %d omitted by byte budget", result.OmittedByBudget)
+		}
+		if result.OmittedByLimit > 0 {
+			message += fmt.Sprintf(" · %d omitted by limit", result.OmittedByLimit)
+		}
+		out["systemMessage"] = message
 		err = svc.Store.transactState(func(_ []Memory, _ map[string]bool) (*Event, error) {
 			state, e := readTaskState(c, sessionKey)
 			if e != nil {

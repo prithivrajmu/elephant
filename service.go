@@ -30,6 +30,7 @@ func (s Service) Profile() (Profile, error) {
 }
 
 func (s Service) RecallWithTrace(q Request, profileElapsed time.Duration) (Result, RecallTrace, error) {
+	q.origin = "cli"
 	q.profileMS = float64(profileElapsed) / float64(time.Millisecond)
 	q.manifestFiles = profileManifestCount(q.Profile)
 	return s.Store.RecallWithTrace(s.Identity, q)
@@ -41,6 +42,9 @@ func decode(data json.RawMessage, v any) error {
 	return json.Unmarshal(data, v)
 }
 func (s Service) Call(name string, args json.RawMessage) (any, error) {
+	return s.call(name, args, name)
+}
+func (s Service) call(name string, args json.RawMessage, origin string) (any, error) {
 	switch name {
 	case "profile_memory":
 		return s.Profile()
@@ -70,6 +74,7 @@ func (s Service) Call(name string, args json.RawMessage) (any, error) {
 			q.Profile.Features[k] = v
 		}
 		q.Initialize = name == "init_memory"
+		q.origin = origin
 		return s.memoryBackend().Recall(s.Identity, q)
 	case "record_memory", "commit_dream":
 		var m Memory

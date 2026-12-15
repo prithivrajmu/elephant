@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"time"
 )
 
@@ -154,6 +155,15 @@ func (c AutomationConfig) taskStatusCommand(session, task string) string {
 
 // Counts journal receipts for this task, not inventory growth or requested review.
 func TaskSummary(configPath, session string, complete bool, taskID ...string) (TaskStatus, error) {
+	return TaskSummaryWithOutcomes(configPath, session, complete, nil, taskID...)
+}
+
+// TaskSummaryWithOutcomes accepts observations only for the named review.
+// Feedback and completion share one transaction and the ordinary per-run receipt.
+func TaskSummaryWithOutcomes(configPath, session string, complete bool, outcomes map[string]bool, taskID ...string) (TaskStatus, error) {
+	if len(outcomes) > 0 && (!complete || len(taskID) != 1 || taskID[0] == "") {
+		return TaskStatus{}, fmt.Errorf("outcomes require a named review completion")
+	}
 	d := TaskStatus{MemoryIDs: []string{}, State: "review_incomplete"}
 	c, err := ReadAutomation(configPath)
 	if err != nil {
@@ -186,6 +196,14 @@ func TaskSummary(configPath, session string, complete bool, taskID ...string) (T
 					return nil, fmt.Errorf("no lesson review was requested for this task: run task-status only after the review hook asks")
 				}
 				if !t.Completed {
+					for mid, helped := range outcomes {
+						if !slices.Contains(t.Recalled, mid) {
+							return nil, fmt.Errorf("feedback ID was not recalled for this task")
+						}
+						if e = applyFeedback(tx, all, c.Identity, c.Project, mid, t.Task, helped, c.Conversation); e != nil {
+							return nil, e
+						}
+					}
 					done = &Event{Kind: "experience", Experience: &Experience{ID: newID(), Identity: c.Identity, Project: c.Project, Agent: t.Agent, Session: session, Task: t.Task, Event: "LessonReview", Status: "review_completed", At: time.Now().UTC()}}
 				}
 				t.Completed = true

@@ -7,6 +7,21 @@ regular release tag; earlier releases used `-beta` or `-pilot` suffixes.
 
 ## [Unreleased]
 
+## [0.16.0]
+
+Full notes in [docs/releases/v0.16.0.md](docs/releases/v0.16.0.md).
+
+### Added
+
+- Report recall attempts, hits, empty requests, sources and omissions separately from explicit lesson outcomes. Support task-bound feedback during automatic review.
+- Set the hook result limit with `elephant init --limit` and adjust the maximum count in Memory Palace.
+- Show idle sessions and sessions outside their configured project in the macOS menu.
+
+### Changed
+
+- Filter weak matches on routine words when a stronger match exists. Remove the suggested three-lesson cap from automatic review.
+- Use Go 1.27.5 for release builds and update the hosted Hono dependencies.
+
 ## [0.15.3]
 
 Full notes: [docs/releases/v0.15.3.md](docs/releases/v0.15.3.md).

@@ -9,20 +9,23 @@ import (
 )
 
 type Usage struct {
-	ID            string    `json:"id"`
-	Identity      Identity  `json:"identity"`
-	Project       string    `json:"project"`
-	At            time.Time `json:"at"`
-	IDs           []string  `json:"memory_ids"`
-	BaselineBytes int       `json:"baseline_bytes"`
-	InjectedBytes int       `json:"injected_bytes"`
-	LatencyMS     float64   `json:"latency_ms"`
-	ProfileMS     float64   `json:"profile_ms,omitempty"`
-	StoreOpenMS   float64   `json:"store_open_ms,omitempty"`
-	CandidateMS   float64   `json:"candidate_ms,omitempty"`
-	RankRenderMS  float64   `json:"rank_render_ms,omitempty"`
-	Candidates    int       `json:"candidates,omitempty"`
-	ManifestFiles int       `json:"manifest_files,omitempty"`
+	ID              string    `json:"id"`
+	Identity        Identity  `json:"identity"`
+	Project         string    `json:"project"`
+	At              time.Time `json:"at"`
+	IDs             []string  `json:"memory_ids"`
+	Origin          string    `json:"origin,omitempty"`
+	OmittedByBudget int       `json:"omitted_by_budget,omitempty"`
+	OmittedByLimit  int       `json:"omitted_by_limit,omitempty"`
+	BaselineBytes   int       `json:"baseline_bytes"`
+	InjectedBytes   int       `json:"injected_bytes"`
+	LatencyMS       float64   `json:"latency_ms"`
+	ProfileMS       float64   `json:"profile_ms,omitempty"`
+	StoreOpenMS     float64   `json:"store_open_ms,omitempty"`
+	CandidateMS     float64   `json:"candidate_ms,omitempty"`
+	RankRenderMS    float64   `json:"rank_render_ms,omitempty"`
+	Candidates      int       `json:"candidates,omitempty"`
+	ManifestFiles   int       `json:"manifest_files,omitempty"`
 }
 
 type RecallTrace struct {
@@ -52,7 +55,15 @@ type RecallLatency struct {
 	CandidateLoad Percentiles `json:"candidate_load"`
 	RankRender    Percentiles `json:"rank_render"`
 }
+type RecallCounts struct {
+	Attempts int            `json:"attempts"`
+	WithHits int            `json:"with_hits"`
+	Empty    int            `json:"empty"`
+	Returned int            `json:"returned"`
+	ByOrigin map[string]int `json:"by_origin"`
+}
 type Dashboard struct {
+	Recalls                RecallCounts   `json:"recall_counts"`
 	Experiences            []Experience   `json:"experiences"`
 	ExperienceCount        int            `json:"experience_count"`
 	Identity               Identity       `json:"identity"`
@@ -142,7 +153,11 @@ func (s Store) RecallWithTrace(id Identity, q Request) (result Result, trace Rec
 	}
 	trace.RankRenderMS = elapsedMS(rankStart)
 	coreMS := elapsedMS(start)
-	usage := Usage{ID: newID(), Identity: id, Project: q.Profile.Project, At: time.Now().UTC(), IDs: ids, BaselineBytes: baseline, InjectedBytes: result.Bytes, LatencyMS: coreMS, ProfileMS: q.profileMS, StoreOpenMS: trace.StoreOpenMS, CandidateMS: trace.CandidateMS, RankRenderMS: trace.RankRenderMS, Candidates: trace.Candidates, ManifestFiles: q.manifestFiles}
+	origin := q.origin
+	if origin == "" {
+		origin = "direct"
+	}
+	usage := Usage{ID: newID(), Origin: origin, OmittedByBudget: result.OmittedByBudget, OmittedByLimit: result.OmittedByLimit, Identity: id, Project: q.Profile.Project, At: time.Now().UTC(), IDs: ids, BaselineBytes: baseline, InjectedBytes: result.Bytes, LatencyMS: coreMS, ProfileMS: q.profileMS, StoreOpenMS: trace.StoreOpenMS, CandidateMS: trace.CandidateMS, RankRenderMS: trace.RankRenderMS, Candidates: trace.Candidates, ManifestFiles: q.manifestFiles}
 	receiptStart := time.Now()
 	event := Event{Kind: "recall", Recall: &usage, At: time.Now().UTC()}
 	if err = applyEvent(tx, event); err != nil {
@@ -161,7 +176,7 @@ func (s Store) Dashboard(id Identity, p Profile) (Dashboard, error) {
 	if e != nil {
 		return Dashboard{}, e
 	}
-	d := Dashboard{Experiences: []Experience{}, Memories: []Memory{}, Usage: []Usage{}, Profile: p, Identity: id, Version: Version, Language: policy}
+	d := Dashboard{Recalls: RecallCounts{ByOrigin: make(map[string]int)}, Experiences: []Experience{}, Memories: []Memory{}, Usage: []Usage{}, Profile: p, Identity: id, Version: Version, Language: policy}
 	latencies := []float64{}
 	profiles := []float64{}
 	storeOpen := []float64{}
@@ -213,6 +228,20 @@ func (s Store) Dashboard(id Identity, p Profile) (Dashboard, error) {
 			}
 			if err = json.Unmarshal([]byte(data), &u); err != nil {
 				return err
+			}
+			if u.Origin == "" {
+				u.Origin = "unknown"
+			}
+			if u.IDs == nil {
+				u.IDs = []string{}
+			}
+			d.Recalls.ByOrigin[u.Origin]++
+			d.Recalls.Attempts++
+			if len(u.IDs) > 0 {
+				d.Recalls.WithHits++
+				d.Recalls.Returned += len(u.IDs)
+			} else {
+				d.Recalls.Empty++
 			}
 			d.Usage = append(d.Usage, u)
 			d.BaselineTokens += (u.BaselineBytes + 3) / 4
